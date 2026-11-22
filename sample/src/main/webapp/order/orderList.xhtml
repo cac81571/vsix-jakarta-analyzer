@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml"
+      xmlns:h="jakarta.faces.html"
+      xmlns:f="jakarta.faces.core"
+      xmlns:ui="jakarta.faces.facelets"
+      xmlns:p="http://primefaces.org/ui">
+<f:metadata>
+    <f:viewAction action="#{orderBean.init}" />
+</f:metadata>
+<h:head><title>注文一覧</title></h:head>
+<h:body>
+    <h:form id="orderForm">
+        <!-- コメント内は無視されること: <h:commandButton action="#{orderBean.ignored}" /> -->
+        <h:selectOneMenu id="customer" value="#{orderBean.customerId}">
+            <f:selectItems value="#{orderBean.customers}" />
+            <f:ajax event="change" listener="#{orderBean.onCustomerChange}" render="orders" />
+        </h:selectOneMenu>
+        <h:commandButton id="searchBtn" value="検索" action="#{orderBean.search}" />
+        <h:dataTable id="orders" value="#{orderBean.orders}" var="item">
+            <h:column>
+                <p:commandButton value="削除" actionListener="#{orderBean.delete(item.id)}" update="@form" />
+            </h:column>
+        </h:dataTable>
+        <h:commandButton value="登録" action="#{orderBean.register}" />
+        <h:commandLink value="CSV出力" action="#{legacyReport.export}" />
+        <h:commandLink value="詳細へ" action="orderDetail" />
+    </h:form>
+</h:body>
+</html>

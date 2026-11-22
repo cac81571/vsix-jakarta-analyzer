@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.dao.OrderMapper">
+
+    <sql id="orderColumns">
+        o.id, o.customer_id, o.item_id, o.order_date, c.name AS customer_name
+    </sql>
+
+    <sql id="orderFrom">
+        FROM sales.orders o
+        INNER JOIN sales.customers c ON c.id = o.customer_id
+    </sql>
+
+    <select id="selectAll" resultType="com.example.entity.Order">
+        SELECT <include refid="orderColumns"/>
+        <include refid="orderFrom"/>
+        ORDER BY o.order_date DESC
+    </select>
+
+    <select id="selectByCustomer" resultType="com.example.entity.Order">
+        SELECT <include refid="orderColumns"/>
+        <include refid="orderFrom"/>
+        LEFT JOIN sales.order_status s ON s.order_id = o.id
+        <where>
+            <if test="customerId != null">
+                o.customer_id = #{customerId}
+            </if>
+            AND o.deleted = 0
+        </where>
+    </select>
+
+    <insert id="insertOrder" useGeneratedKeys="true" keyProperty="id">
+        <selectKey keyProperty="id" resultType="long" order="BEFORE">
+            SELECT seq_orders.nextval FROM dual
+        </selectKey>
+        INSERT INTO sales.orders (id, customer_id, item_id, order_date)
+        VALUES (#{id}, #{customerId}, #{itemId}, CURRENT_TIMESTAMP)
+    </insert>
+
+    <insert id="insertHistory">
+        INSERT INTO order_history (order_id, action, created_at)
+        SELECT #{orderId}, #{action}, CURRENT_TIMESTAMP FROM dual
+    </insert>
+
+    <delete id="deleteDetails">
+        DELETE FROM sales.order_details
+        WHERE order_id IN (SELECT id FROM sales.orders WHERE id = #{orderId})
+    </delete>
+
+    <update id="deleteOrder">
+        UPDATE sales.orders
+        <set>
+            deleted = 1,
+            updated_at = CURRENT_TIMESTAMP
+        </set>
+        WHERE id = #{id}
+    </update>
+</mapper>

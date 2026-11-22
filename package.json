@@ -1,0 +1,179 @@
+{
+  "name": "jakarta-analyzer",
+  "displayName": "Jakarta EE ソース解析",
+  "description": "xhtml のアクションから Bean → Service → DAO/Mapper → SQL → テーブル をサイドバーに表示します",
+  "version": "0.1.0",
+  "publisher": "local-dev",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://example.com/local/jakarta-analyzer.git"
+  },
+  "engines": {
+    "vscode": "^1.74.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Other"
+  ],
+  "keywords": [
+    "jakarta ee",
+    "jsf",
+    "mybatis",
+    "xhtml",
+    "cdi"
+  ],
+  "activationEvents": [
+    "workspaceContains:**/*.xhtml",
+    "onLanguage:xhtml"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "jakartaAnalyzer",
+          "title": "ソース解析",
+          "icon": "resources/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "jakartaAnalyzer": [
+        {
+          "id": "jakartaAnalyzer.tree",
+          "name": "アクション解析"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "jakartaAnalyzer.tree",
+        "contents": "xhtml ファイルを開くと、画面のアクション一覧が表示されます。\n[開いている xhtml を解析](command:jakartaAnalyzer.analyzeCurrent)\n[インデックスを再作成](command:jakartaAnalyzer.refresh)"
+      }
+    ],
+    "commands": [
+      {
+        "command": "jakartaAnalyzer.refresh",
+        "title": "インデックスを再作成",
+        "category": "ソース解析",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "jakartaAnalyzer.analyzeCurrent",
+        "title": "開いている xhtml を解析",
+        "category": "ソース解析",
+        "icon": "$(play)"
+      },
+      {
+        "command": "jakartaAnalyzer.open",
+        "title": "ソースを開く",
+        "category": "ソース解析"
+      },
+      {
+        "command": "jakartaAnalyzer.showSql",
+        "title": "SQL をエディタで表示",
+        "category": "ソース解析",
+        "icon": "$(open-preview)"
+      },
+      {
+        "command": "jakartaAnalyzer.copySql",
+        "title": "SQL をコピー",
+        "category": "ソース解析"
+      },
+      {
+        "command": "jakartaAnalyzer.copyLabel",
+        "title": "名前をコピー",
+        "category": "ソース解析"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "jakartaAnalyzer.analyzeCurrent",
+          "when": "view == jakartaAnalyzer.tree",
+          "group": "navigation@1"
+        },
+        {
+          "command": "jakartaAnalyzer.refresh",
+          "when": "view == jakartaAnalyzer.tree",
+          "group": "navigation@2"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "jakartaAnalyzer.showSql",
+          "when": "view == jakartaAnalyzer.tree && viewItem =~ /^(sql|statement)$/",
+          "group": "inline"
+        },
+        {
+          "command": "jakartaAnalyzer.showSql",
+          "when": "view == jakartaAnalyzer.tree && viewItem =~ /^(sql|statement)$/",
+          "group": "1_sql@1"
+        },
+        {
+          "command": "jakartaAnalyzer.copySql",
+          "when": "view == jakartaAnalyzer.tree && viewItem =~ /^(sql|statement)$/",
+          "group": "1_sql@2"
+        },
+        {
+          "command": "jakartaAnalyzer.copyLabel",
+          "when": "view == jakartaAnalyzer.tree",
+          "group": "9_copy"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "jakartaAnalyzer.open",
+          "when": "false"
+        },
+        {
+          "command": "jakartaAnalyzer.showSql",
+          "when": "false"
+        },
+        {
+          "command": "jakartaAnalyzer.copySql",
+          "when": "false"
+        },
+        {
+          "command": "jakartaAnalyzer.copyLabel",
+          "when": "false"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Jakarta EE ソース解析",
+      "properties": {
+        "jakartaAnalyzer.exclude": {
+          "type": "string",
+          "default": "**/{target,build,node_modules,.git,bin,out,dist}/**",
+          "description": "インデックス対象外にするファイルの glob パターン"
+        },
+        "jakartaAnalyzer.stripSchema": {
+          "type": "boolean",
+          "default": false,
+          "description": "テーブル名からスキーマ名 (schema.) を除去して表示する"
+        },
+        "jakartaAnalyzer.maxDepth": {
+          "type": "number",
+          "default": 8,
+          "minimum": 1,
+          "description": "呼び出しチェーンをたどる最大深さ"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p .",
+    "watch": "tsc -watch -p .",
+    "test": "npm run compile && node out/test/runSample.js",
+    "package": "vsce package --no-dependencies",
+    "vscode:prepublish": "npm run compile"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.43",
+    "@types/vscode": "^1.74.0",
+    "@vscode/vsce": "^4.1.1",
+    "typescript": "^5.9.3"
+  }
+}
