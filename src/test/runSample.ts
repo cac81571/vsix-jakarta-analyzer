@@ -4,7 +4,22 @@
  */
 import * as fs from 'fs';
 import * as path from 'path';
-import { AnalysisIndex, AnalysisNode, childrenOf, extractTables, parseXhtml, renderTree } from '../analyzer';
+import {
+  actionsToCsv,
+  AnalysisIndex,
+  AnalysisNode,
+  buildScreenInventory,
+  childrenOf,
+  extractTables,
+  formatRelatedTables,
+  groupScreens,
+  parseFaceletInfo,
+  parseXhtml,
+  renderTree,
+  ScreenFile,
+  screensToCsv,
+  toScreenPath,
+} from '../analyzer';
 
 const root = path.resolve(__dirname, '../../sample');
 const EXCLUDE = /[\\/](target|build|node_modules|\.git)[\\/]/;
@@ -79,6 +94,49 @@ const t = (sql: string) => extractTables(sql, true).map((x) => `${x.name}:${x.op
 check(t('SELECT EXTRACT(YEAR FROM d) FROM a.t1 x LEFT OUTER JOIN t2 y ON 1=1 FOR UPDATE') === 't1:SELECT,t2:SELECT', 'SQL: EXTRACT/FOR UPDATE/スキーマ除去');
 check(t('MERGE INTO tgt USING (SELECT * FROM src) s ON (1=1)') === 'tgt:MERGE,src:SELECT', 'SQL: MERGE + サブクエリ');
 check(t('INSERT INTO t3(a) VALUES (1) ON DUPLICATE KEY UPDATE a = 2') === 't3:INSERT', 'SQL: ON DUPLICATE KEY UPDATE');
+
+// ---------------------------------------------------------------- 画面一覧
+const pages = files.filter((f) => f.endsWith('.xhtml')).map((file) => ({
+  file,
+  text: fs.readFileSync(file, 'utf8'),
+  screenPath: toScreenPath(file, root),
+}));
+const inventory = buildScreenInventory(pages);
+const byPath = (p: string) => inventory.find((s) => s.screenPath === p);
+const order = byPath('order/orderList.xhtml');
+const customer = byPath('customer/customerList.xhtml');
+const layout = byPath('layout/template.xhtml');
+const footer = byPath('common/footer.xhtml');
+console.log(`\n画面一覧: ${inventory.map((s) => `${s.screenPath}[${s.role}/${s.actions.length}]`).join(', ')}`);
+check(!!order && order.role === 'screen' && order.title === '注文一覧' && order.actions.length === 6, '画面: orderList は画面・タイトル「注文一覧」・アクション 6');
+check(!!customer && customer.role === 'screen' && customer.title === '顧客一覧' && customer.folder === 'customer', '画面: customerList は ui:define タイトルの画面');
+check(customer?.actions.map((a) => `${a.bean}.${a.method}`).join(',') === 'orderBean.search,orderBean.init', '画面: customerList のアクション');
+check(!!layout && layout.role === 'template' && layout.title === '画面' && layout.actions.length === 0, 'テンプレート: layout/template.xhtml を template 参照で印付け');
+check(!!footer && footer.role === 'include' && footer.actions.length === 0, 'インクルード: ui:include された footer');
+const grouped = groupScreens(inventory);
+check(
+  JSON.stringify(grouped.folders.map((f) => f.path)) === JSON.stringify(['common', 'customer', 'layout', 'order']),
+  `フォルダ分け: ${grouped.folders.map((f) => f.path).join(', ')}`,
+);
+check(grouped.folders.find((f) => f.path === 'order')?.screens.length === 1, 'フォルダ order に画面が 1 件');
+const screensCsv = screensToCsv(inventory);
+check(screensCsv.charCodeAt(0) === 0xfeff, '画面 CSV は UTF-8 BOM');
+check(screensCsv.includes('画面パス,タイトル,種別,アクション数'), '画面 CSV ヘッダ');
+check(screensCsv.includes('customer/customerList.xhtml,顧客一覧,画面,2'), '画面 CSV に顧客一覧');
+check(screensCsv.includes('layout/template.xhtml,画面,テンプレート,0'), '画面 CSV にテンプレート');
+check(screensCsv.includes('\r\n'), 'CSV は CRLF');
+const actionCsv = actionsToCsv(inventory, (screen: ScreenFile, action) => formatRelatedTables(index.resolveAction(action)));
+check(actionCsv.charCodeAt(0) === 0xfeff && actionCsv.includes('関連テーブル'), 'アクション CSV ヘッダと BOM');
+const searchRow = actionCsv.split('\r\n').find((line) => line.startsWith('customer/customerList.xhtml,顧客一覧,h:commandButton,顧客検索,'));
+check(!!searchRow && searchRow.includes('#{orderBean.search}') && searchRow.includes('sales.orders(参照)'), `顧客検索の関連テーブル: ${searchRow ?? ''}`);
+check((actionCsv.match(/orderBean\.search/g) ?? []).length >= 2, 'アクション CSV は複数画面の search を含む');
+
+const defined = parseFaceletInfo('<ui:define name="title">定義タイトル</ui:define>\n<title>タグタイトル</title>');
+check(defined.title === '定義タイトル', 'タイトル優先: ui:define name="title"');
+const headed = parseFaceletInfo('<h:head><h:outputText value="出力タイトル" /></h:head>');
+check(headed.title === '出力タイトル', 'タイトル: head 内の h:outputText');
+const ignored = parseFaceletInfo('<!-- <title>無視</title> --><h:head><title>本文</title></h:head>');
+check(ignored.title === '本文', 'タイトル: コメント内は無視');
 
 console.log(failed ? `\n${failed} 件失敗` : '\nすべて成功');
 process.exit(failed ? 1 : 0);
