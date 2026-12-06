@@ -1,6 +1,6 @@
 /**
  * ワークスペースのインデックスと呼び出しチェーン解析 (vscode API 非依存)。
- * Bean -> Service -> DAO/Mapper -> Mapper XML -> SQL -> テーブル
+ * Bean.method -> Service -> DAO/Mapper -> Mapper XML -> テーブル
  */
 import { annotationValue, hasAnnotation, isKeyword, JavaClass, JavaMethod, parseJava } from './javaParser';
 import { looksLikeMapper, MapperFile, MapperStatement, oneLine, parseMapperXml, renderSql, SqlFragment } from './mapperParser';
@@ -320,12 +320,12 @@ export class AnalysisIndex {
 
   /** アクションノード (子は遅延解決) */
   actionNode(action: XhtmlAction, xhtmlFile: string): AnalysisNode {
-    const where = `${action.tag}${action.label ? `「${action.label}」` : ''} L${action.line + 1}`;
+    const tagLabel = `${action.tag}${action.label ? `「${action.label}」` : ''}`;
     return {
       kind: 'action',
-      label: `${action.bean}.${action.method}`,
-      description: where,
-      tooltip: `${action.attribute}="${action.expression}"\n${where}`,
+      label: tagLabel,
+      description: `${action.bean}.${action.method}`,
+      tooltip: `${action.attribute}="${action.expression}"\n${tagLabel} L${action.line + 1}`,
       location: { file: xhtmlFile, line: action.line },
       resolve: () => this.resolveAction(action),
     };
@@ -337,32 +337,32 @@ export class AnalysisIndex {
       return [{ kind: 'warning', label: `Bean '${action.bean}' が見つかりません`, tooltip: '@Named / @ManagedBean のクラスがインデックスにありません' }];
     }
     const named = hasAnnotation(bean.annotations, 'Named', 'ManagedBean');
-    const beanNode: AnalysisNode = {
-      kind: 'bean',
-      label: bean.name,
-      description: named ? `@${named.name}${named.args ? `(${named.args.trim()})` : ''}` : '(クラス名から推定)',
-      tooltip: bean.fqn,
-      location: { file: bean.file, line: bean.line },
-      children: [],
-    };
     const found = this.findMethod(bean, action.method, action.argCount, true) ?? this.findMethod(bean, action.method);
     if (!found) {
-      beanNode.children!.push({ kind: 'warning', label: `メソッド ${action.method}() が見つかりません` });
-      return [beanNode];
+      return [{
+        kind: 'bean',
+        label: `${bean.name}.${action.method}()`,
+        description: named ? `@${named.name}${named.args ? `(${named.args.trim()})` : ''}` : '(クラス名から推定)',
+        tooltip: bean.fqn,
+        location: { file: bean.file, line: bean.line },
+        children: [{ kind: 'warning', label: `メソッド ${action.method}() が見つかりません` }],
+      }];
     }
-    const methodNode: AnalysisNode = {
-      kind: 'method',
-      label: `${found.method.name}(${found.method.params})`,
-      description: found.owner !== bean ? `継承元 ${found.owner.name}` : undefined,
+    const children = this.expandMethod(found.owner, found.method, 1, new Set([`${found.owner.fqn}#${found.method.name}`]));
+    if (children.length === 0) children.push({ kind: 'info', label: 'サービス/DAO 呼び出しなし' });
+    const beanMethod: AnalysisNode = {
+      kind: 'bean',
+      label: `${bean.name}.${found.method.name}(${found.method.params})`,
+      description: [
+        named ? `@${named.name}${named.args ? `(${named.args.trim()})` : ''}` : '(クラス名から推定)',
+        found.owner !== bean ? `継承元 ${found.owner.name}` : undefined,
+      ].filter(Boolean).join(' · '),
+      tooltip: `${found.owner.fqn}#${found.method.name}(${found.method.params})`,
       location: { file: found.owner.file, line: found.method.line },
-      children: this.expandMethod(found.owner, found.method, 1, new Set([`${found.owner.fqn}#${found.method.name}`])),
+      children,
     };
-    if (methodNode.children!.length === 0) {
-      methodNode.children!.push({ kind: 'info', label: 'サービス/DAO 呼び出しなし' });
-    }
-    beanNode.children!.push(methodNode);
-    const result: AnalysisNode[] = [beanNode];
-    const summary = this.tableSummary(beanNode);
+    const result: AnalysisNode[] = [beanMethod];
+    const summary = this.tableSummary(beanMethod);
     if (summary) result.push(summary);
     return result;
   }
@@ -605,7 +605,7 @@ export class AnalysisIndex {
     const ann = decl ? hasAnnotation(decl.annotations, 'Select', 'Insert', 'Update', 'Delete') : undefined;
     if (ann && decl) {
       const sql = annotationValue(ann) ?? ann.args;
-      return [this.sqlNode(sql, { file: mapper.file, line: decl.line }, `@${ann.name}`)];
+      return [this.annotationStatement(sql, { file: mapper.file, line: decl.line }, `@${ann.name}`)];
     }
     return [{ kind: 'warning', label: `Mapper XML に id="${methodName}" が見つかりません`, tooltip: `namespace="${mapper.fqn}"` }];
   }
@@ -620,23 +620,27 @@ export class AnalysisIndex {
       tooltip: `${st.namespace}.${st.id}`,
       location: { file: st.file, line: st.line },
       sql,
-      children: [this.sqlNode(sql, { file: st.file, line: st.line })],
+      children: this.tableChildren(sql),
     };
   }
 
-  sqlNode(sql: string, loc: SourceLocation, prefix?: string): AnalysisNode {
-    const tables = extractTables(sql, this.options.stripSchema);
+  private annotationStatement(sql: string, loc: SourceLocation, label: string): AnalysisNode {
     return {
-      kind: 'sql',
-      label: oneLine(sql, 70),
-      description: prefix,
+      kind: 'statement',
+      label,
+      description: oneLine(sql, 70),
       tooltip: sql,
       sql,
       location: loc,
-      children: tables.length
-        ? tables.map((t) => ({ kind: 'table' as NodeKind, label: t.name, description: OP_LABEL[t.op], tooltip: `${t.fullName} (${t.op})`, tableOp: t.op }))
-        : [{ kind: 'info', label: 'テーブル名を抽出できませんでした' }],
+      children: this.tableChildren(sql),
     };
+  }
+
+  private tableChildren(sql: string): AnalysisNode[] {
+    const tables = extractTables(sql, this.options.stripSchema);
+    return tables.length
+      ? tables.map((t) => ({ kind: 'table' as NodeKind, label: t.name, description: OP_LABEL[t.op], tooltip: `${t.fullName} (${t.op})`, tableOp: t.op }))
+      : [{ kind: 'info', label: 'テーブル名を抽出できませんでした' }];
   }
 }
 

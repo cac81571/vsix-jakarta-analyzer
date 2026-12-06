@@ -8,12 +8,13 @@ export interface TableRef {
   op: TableOp;
 }
 
+/** テーブル一覧・CSV・関連テーブル表示用の操作略号 (C/R/U/D、マージは M) */
 export const OP_LABEL: Record<TableOp, string> = {
-  SELECT: '参照',
-  INSERT: '登録',
-  UPDATE: '更新',
-  DELETE: '削除',
-  MERGE: 'マージ',
+  INSERT: 'C',
+  SELECT: 'R',
+  UPDATE: 'U',
+  DELETE: 'D',
+  MERGE: 'M',
 };
 
 const IDENT = '(?:[A-Za-z_][\\w$#]*|"[^"]+"|`[^`]+`|\\[[^\\]]+\\])';

@@ -67,29 +67,31 @@ function find(n: AnalysisNode[], pred: (x: AnalysisNode) => boolean): AnalysisNo
 const labels = nodes.map((n) => n.label);
 check(
   JSON.stringify(labels) ===
-    JSON.stringify(['orderBean.init', 'orderBean.onCustomerChange', 'orderBean.search', 'orderBean.delete', 'orderBean.register', 'legacyReport.export']),
+    JSON.stringify(['f:viewAction', 'f:ajax「event=change」', 'h:commandButton「検索」', 'p:commandButton「削除」', 'h:commandButton「登録」', 'h:commandLink「CSV出力」']),
   `アクション一覧 (コメント/非EL を除外): ${labels.join(', ')}`,
 );
+check(nodes.every((n) => !!n.description && n.description.includes('.')), 'アクション説明は bean.method');
 const search = nodes[2];
-check(!!find([search], (x) => x.kind === 'bean' && x.label === 'OrderBean'), 'search: @Named("orderBean") -> OrderBean');
+check(!!find([search], (x) => x.kind === 'bean' && x.label.startsWith('OrderBean.search')), 'search: Bean+メソッド統合 OrderBean.search');
 check(!!find([search], (x) => x.label === 'OrderService.findOrders()' && /OrderServiceImpl/.test(x.description ?? '')), 'search: interface -> OrderServiceImpl');
 check(!!find([search], (x) => x.kind === 'statement' && x.label === '<select id="selectByCustomer">'), 'search: Mapper XML selectByCustomer');
-const sel = find([search], (x) => x.kind === 'sql' && /order_status/.test(x.sql ?? ''));
+const sel = find([search], (x) => x.kind === 'statement' && /order_status/.test(x.sql ?? ''));
 check(!!sel && /o\.id, o\.customer_id/.test(sel.sql!) && /FROM sales\.orders o/.test(sel.sql!), 'search: <include> 展開');
 check(
   !!sel && JSON.stringify(childrenOf(sel).map((t) => t.label)) === JSON.stringify(['sales.orders', 'sales.customers', 'sales.order_status']),
   `search: テーブル ${sel ? childrenOf(sel).map((t) => t.label).join(', ') : ''}`,
 );
+check(!find([search], (x) => x.kind === 'sql'), 'search: SQL 階層なし');
 check(!!find([nodes[1]], (x) => x.label.startsWith('search(') && x.description?.startsWith('内部メソッド') === true), 'onCustomerChange: 内部メソッド search() を経由');
 const reg = nodes[4];
 check(!!find([reg], (x) => x.label === 'InventoryService.reserve()'), 'register: @EJB InventoryService');
-check(!!find([reg], (x) => x.kind === 'sql' && x.description === '@Select'), 'register: @Select アノテーション SQL');
+check(!!find([reg], (x) => x.kind === 'statement' && x.label === '@Select'), 'register: @Select アノテーション SQL');
 check(!!find([reg], (x) => x.kind === 'table' && x.label === 'order_history'), 'register: INSERT INTO order_history');
 check(!find([reg], (x) => x.kind === 'table' && /dual/i.test(x.label)), 'register: DUAL / selectKey 除外');
 const del = nodes[3];
-check(!!find([del], (x) => x.kind === 'table' && x.label === 'sales.order_details' && x.description === '削除'), 'delete: DELETE FROM sales.order_details');
+check(!!find([del], (x) => x.kind === 'table' && x.label === 'sales.order_details' && x.description === 'D'), 'delete: DELETE FROM sales.order_details');
 const exp = nodes[5];
-check(!!find([exp], (x) => x.kind === 'bean' && x.label === 'LegacyReportBean'), 'export: @ManagedBean(name="legacyReport")');
+check(!!find([exp], (x) => x.kind === 'bean' && x.label.startsWith('LegacyReportBean.export')), 'export: Bean+メソッド統合 LegacyReportBean.export');
 check(!!find([exp], (x) => x.kind === 'statement' && x.tooltip === 'com.example.dao.CustomerDao.findAll'), 'export: sqlSession.selectList(NAMESPACE + ".findAll")');
 check(!!find([exp], (x) => x.kind === 'table' && x.label === 'sales.customer_ranks'), 'export: FROM a, b のカンマ区切り');
 
@@ -132,7 +134,7 @@ check(screensCsv.includes('\r\n'), 'CSV は CRLF');
 const actionCsv = actionsToCsv(inventory, (screen: ScreenFile, action) => formatRelatedTables(index.resolveAction(action)));
 check(actionCsv.charCodeAt(0) === 0xfeff && actionCsv.includes('関連テーブル'), 'アクション CSV ヘッダと BOM');
 const searchRow = actionCsv.split('\r\n').find((line) => line.startsWith('customer/customerList.xhtml,顧客一覧,h:commandButton,顧客検索,'));
-check(!!searchRow && searchRow.includes('#{orderBean.search}') && searchRow.includes('sales.orders(参照)'), `顧客検索の関連テーブル: ${searchRow ?? ''}`);
+check(!!searchRow && searchRow.includes('#{orderBean.search}') && searchRow.includes('sales.orders(R)'), `顧客検索の関連テーブル: ${searchRow ?? ''}`);
 check((actionCsv.match(/orderBean\.search/g) ?? []).length >= 2, 'アクション CSV は複数画面の search を含む');
 
 const defined = parseFaceletInfo('<ui:define name="title">定義タイトル</ui:define>\n<title>タグタイトル</title>');
@@ -166,8 +168,8 @@ const inventoryTable = tableIndex.tables.find((t) => t.name === 'inv.inventory')
 check(inventoryTable?.unused.length === 0, `inv.inventory は画面から到達するので未使用にしない (${inventoryTable?.unused.map((u) => u.id).join(',')})`);
 const orders = tableIndex.tables.find((t) => t.name === 'sales.orders');
 const selectOrders = orders?.ops.find((g) => g.op === 'SELECT');
-check((selectOrders ? selectOrders.screens.filter((s) => s.screen.role === 'screen').length : 0) === 2, 'sales.orders の参照は 2 画面');
-check(orders?.description.includes('参照 2画面') === true, `テーブル説明: ${orders?.description}`);
+check((selectOrders ? selectOrders.screens.filter((s) => s.screen.role === 'screen').length : 0) === 2, 'sales.orders の R は 2 画面');
+check(orders?.description.includes('R 2画面') === true, `テーブル説明: ${orders?.description}`);
 const orderTables = order ? screenTables(tableIndex, order) : [];
 check(orderTables.some((r) => r.name === 'sales.orders' && r.crud === 'CRU'), `orderList 使用テーブル sales.orders=${orderTables.find((r) => r.name === 'sales.orders')?.crud}`);
 const customerTables = customer ? screenTables(tableIndex, customer) : [];
@@ -175,7 +177,7 @@ check(customerTables.some((r) => r.name === 'inv.inventory' && r.crud === 'RU'),
 check(layout ? screenTables(tableIndex, layout).some((r) => r.name === 'sales.orders' && r.crud.includes('C')) : false, 'テンプレート自身の使用テーブルは自分のアクションのみ');
 const longCsv = tableLongCsv(tableIndex);
 check(longCsv.startsWith('\uFEFFテーブル,操作,画面パス,アクションEL,Bean.メソッド,ステートメントID\r\n'), '明細 CSV ヘッダ');
-check(longCsv.includes('batch.job_log,削除,,,,purgeJobLog'), `明細に未使用行: ${longCsv.split('\r\n').find((l) => l.startsWith('batch.job_log'))}`);
+check(longCsv.includes('batch.job_log,D,,,,purgeJobLog'), `明細に未使用行: ${longCsv.split('\r\n').find((l) => l.startsWith('batch.job_log'))}`);
 check(longCsv.includes('customer/customerList.xhtml,#{orderBean.register},orderBean.register'), '明細にテンプレート経由の登録');
 const registerHit = orders?.ops.find((g) => g.op === 'INSERT')?.screens.find((s) => s.screen.screenPath === 'order/orderList.xhtml')?.actions.find((a) => a.action.method === 'register');
 check(!!registerHit && registerHit.statements.some((s) => s.id === 'insertOrder' && s.path.includes('OrderBean.register') && s.path.includes('insertOrder')), `経路: ${registerHit?.statements.map((s) => s.path).join(' | ')}`);

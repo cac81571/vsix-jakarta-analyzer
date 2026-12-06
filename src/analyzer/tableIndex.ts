@@ -10,7 +10,7 @@
  * - そのファイル自身のアクション
  * - そのファイルが参照するテンプレートと ui:include (推移的) のアクション
  * テンプレート側の「使用テーブル」に、利用元画面のアクションは混ぜない。
- * 「参照 n画面」の n は種別が画面のファイル数 (テンプレート単体は数えない)。
+ * 「R n画面」の n は種別が画面のファイル数 (テンプレート単体は数えない)。
  */
 import { AnalysisIndex, AnalysisNode, childrenOf, IndexedStatement } from './analysisIndex';
 import { ScreenFile } from './screenInventory';
@@ -19,20 +19,12 @@ import { XhtmlAction } from './xhtmlParser';
 
 export const OP_ORDER: TableOp[] = ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'MERGE'];
 
-const CRUD_LETTER: Record<TableOp, string> = {
-  INSERT: 'C',
-  SELECT: 'R',
-  UPDATE: 'U',
-  DELETE: 'D',
-  MERGE: 'M',
-};
-
 const LETTER_ORDER: TableOp[] = ['INSERT', 'SELECT', 'UPDATE', 'DELETE', 'MERGE'];
 
 /** セルは C R U D (マージは M) の順。付いた操作だけを繋げる。 */
 export function crudFlags(ops: Iterable<TableOp>): string {
   const set = new Set(ops);
-  return LETTER_ORDER.filter((op) => set.has(op)).map((op) => CRUD_LETTER[op]).join('');
+  return LETTER_ORDER.filter((op) => set.has(op)).map((op) => OP_LABEL[op]).join('');
 }
 
 export interface StatementRef {
@@ -78,7 +70,7 @@ export interface TableEntry {
   name: string;
   ops: TableOpGroup[];
   unused: UnusedStatement[];
-  /** 「参照 2画面 / 更新 1画面」 */
+  /** 「R 2画面 / U 1画面」 */
   description: string;
 }
 
@@ -157,16 +149,6 @@ function collectReaches(nodes: AnalysisNode[]): Reach[] {
     const nextParts = PATH_KINDS.has(node.kind) ? [...parts, { kind: node.kind, label: node.label }] : parts;
     let next = stmt;
     if (node.kind === 'statement' && node.location) {
-      const id = statementIdOf(node, nextParts);
-      next = {
-        key: `${node.location.file}:${node.location.line}:${id}`,
-        id,
-        file: node.location.file,
-        line: node.location.line,
-        sql: node.sql ?? '',
-        path: pathText(nextParts, id),
-      };
-    } else if (node.kind === 'sql' && node.description?.startsWith('@') && node.location) {
       const id = statementIdOf(node, nextParts);
       next = {
         key: `${node.location.file}:${node.location.line}:${id}`,

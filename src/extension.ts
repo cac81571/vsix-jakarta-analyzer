@@ -1,16 +1,13 @@
 import * as path from 'path';
 import * as vscode from 'vscode';
 import {
-  actionsToCsv,
   AnalysisIndex,
   AnalysisNode,
   buildScreenInventory,
   buildTableIndex,
   childrenOf,
-  formatRelatedTables,
   groupScreens,
   NodeKind,
-  parseXhtml,
   ROLE_LABEL,
   ScreenFile,
   ScreenFolder,
@@ -30,9 +27,7 @@ import {
 
 type IndexEvent = { kind: 'full' } | { kind: 'code'; fsPath: string } | { kind: 'xhtml'; fsPath: string };
 
-const ANALYSIS_VIEW = 'jakartaAnalyzer.tree';
 const SCREEN_VIEW = 'jakartaAnalyzer.screens';
-const ACTION_VIEW = 'jakartaAnalyzer.actions';
 const TABLE_VIEW = 'jakartaAnalyzer.tables';
 
 const ICONS: Record<NodeKind, string> = {
@@ -50,7 +45,7 @@ const ICONS: Record<NodeKind, string> = {
   warning: 'warning',
 };
 
-const EXPANDED: NodeKind[] = ['bean', 'method', 'service', 'dao', 'mapper', 'statement', 'sql'];
+const EXPANDED: NodeKind[] = ['bean', 'method', 'service', 'dao', 'mapper', 'statement'];
 
 const ROLE_ICON: Record<ScreenFile['role'], string> = {
   screen: 'window',
@@ -155,7 +150,7 @@ class WorkspaceModel {
     this.index.clear();
     this.xhtml.clear();
     await vscode.window.withProgress(
-      { location: { viewId: ANALYSIS_VIEW }, title: 'ソース解析: インデックス作成中…' },
+      { location: { viewId: SCREEN_VIEW }, title: 'ソース解析: インデックス作成中…' },
       async () => {
         const [code, pages] = await Promise.all([
           vscode.workspace.findFiles('**/*.{java,xml}', cfg.exclude),
@@ -263,71 +258,6 @@ function analysisItem(n: AnalysisNode): vscode.TreeItem {
   }
   if (n.location) item.command = { command: 'jakartaAnalyzer.open', title: '開く', arguments: [n] };
   return item;
-}
-
-class AnalyzerProvider implements vscode.TreeDataProvider<AnalysisNode> {
-  private readonly emitter = new vscode.EventEmitter<AnalysisNode | undefined | void>();
-  readonly onDidChangeTreeData = this.emitter.event;
-  private roots: AnalysisNode[] = [];
-  xhtmlUri: vscode.Uri | undefined;
-  view?: vscode.TreeView<AnalysisNode>;
-
-  constructor(private readonly model: WorkspaceModel) {}
-
-  hasRoot(n: AnalysisNode): boolean {
-    return this.roots.includes(n);
-  }
-
-  actionAt(file: string, line: number): AnalysisNode | undefined {
-    const norm = path.normalize(file);
-    return this.roots.find((r) => r.location?.line === line && r.location.file && path.normalize(r.location.file) === norm);
-  }
-
-  async showXhtml(doc: vscode.TextDocument | undefined): Promise<void> {
-    if (doc) this.xhtmlUri = doc.uri;
-    if (!this.xhtmlUri) return;
-    await this.model.ensure();
-    let text: string;
-    if (doc && doc.uri.toString() === this.xhtmlUri.toString()) text = doc.getText();
-    else {
-      try {
-        text = decoder.decode(await vscode.workspace.fs.readFile(this.xhtmlUri));
-      } catch {
-        this.roots = [];
-        if (this.view) this.view.message = `${path.basename(this.xhtmlUri.fsPath)} を読めません`;
-        this.emitter.fire();
-        return;
-      }
-    }
-    const file = this.xhtmlUri.fsPath;
-    this.roots = parseXhtml(text).map((a) => this.model.index.actionNode(a, file));
-    if (this.view) {
-      this.view.description = path.basename(file);
-      this.view.message = this.roots.length === 0 ? `${path.basename(file)} にアクションが見つかりません` : undefined;
-    }
-    this.emitter.fire();
-  }
-
-  reloadCurrent(): Promise<void> {
-    return this.showXhtml(vscode.workspace.textDocuments.find((d) => d.uri.toString() === this.xhtmlUri?.toString()));
-  }
-
-  getTreeItem(n: AnalysisNode): vscode.TreeItem {
-    return analysisItem(n);
-  }
-
-  getChildren(n?: AnalysisNode): AnalysisNode[] {
-    if (!n) return this.roots;
-    try {
-      return childrenOf(n);
-    } catch (e) {
-      return [{ kind: 'warning', label: `解析エラー: ${(e as Error).message}` }];
-    }
-  }
-
-  getParent(n: AnalysisNode): AnalysisNode | undefined {
-    return n.parent;
-  }
 }
 
 class ScreenProvider implements vscode.TreeDataProvider<InvEl> {
@@ -448,60 +378,6 @@ function folderChildren(folder: ScreenFolder, parent?: FolderEl): InvEl[] {
   return [...folders, ...screens];
 }
 
-class ActionListProvider implements vscode.TreeDataProvider<AnalysisNode> {
-  private readonly emitter = new vscode.EventEmitter<AnalysisNode | undefined | void>();
-  readonly onDidChangeTreeData = this.emitter.event;
-  private roots: AnalysisNode[] = [];
-  private built = false;
-  view?: vscode.TreeView<AnalysisNode>;
-
-  constructor(private readonly model: WorkspaceModel) {}
-
-  refresh(): void {
-    this.rebuildRoots();
-    this.emitter.fire();
-  }
-
-  private rebuildRoots(): void {
-    this.roots = [];
-    for (const screen of this.model.screens) {
-      for (const action of screen.actions) {
-        const node = this.model.index.actionNode(action, screen.file);
-        const where = node.description ? `${screen.screenPath} · ${node.description}` : screen.screenPath;
-        node.description = where;
-        node.tooltip = `${screen.title ? screen.title + '\n' : ''}${ROLE_LABEL[screen.role]} ${screen.screenPath}\n${node.tooltip ?? ''}`;
-        this.roots.push(node);
-      }
-    }
-    this.built = true;
-    if (this.view) {
-      this.view.description = `${this.roots.length} 件`;
-      this.view.message = this.roots.length === 0 ? 'アクションが見つかりません' : undefined;
-    }
-  }
-
-  getTreeItem(n: AnalysisNode): vscode.TreeItem {
-    return analysisItem(n);
-  }
-
-  async getChildren(n?: AnalysisNode): Promise<AnalysisNode[]> {
-    if (!n) {
-      await this.model.ensure();
-      if (!this.built) this.rebuildRoots();
-      return this.roots;
-    }
-    try {
-      return childrenOf(n);
-    } catch (e) {
-      return [{ kind: 'warning', label: `解析エラー: ${(e as Error).message}` }];
-    }
-  }
-
-  getParent(n: AnalysisNode): AnalysisNode | undefined {
-    return n.parent;
-  }
-}
-
 interface TableRootEl { type: 'table'; entry: TableEntry; }
 interface TableOpEl { type: 'op'; group: TableOpGroup; parent: TableRootEl; }
 interface TableUnusedGroupEl { type: 'unusedGroup'; entry: TableEntry; parent: TableRootEl; }
@@ -618,10 +494,6 @@ class TableProvider implements vscode.TreeDataProvider<TableEl> {
   }
 }
 
-function isXhtml(doc: vscode.TextDocument | undefined): boolean {
-  return !!doc && doc.uri.scheme === 'file' && /\.xhtml$/i.test(doc.uri.fsPath);
-}
-
 async function saveCsv(defaultName: string, content: string): Promise<void> {
   const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
   const uri = await vscode.window.showSaveDialog({
@@ -636,33 +508,23 @@ async function saveCsv(defaultName: string, content: string): Promise<void> {
 
 export function activate(context: vscode.ExtensionContext): void {
   const model = new WorkspaceModel();
-  const analyzer = new AnalyzerProvider(model);
   const screens = new ScreenProvider(model);
-  const actions = new ActionListProvider(model);
   const tables = new TableProvider(model);
 
-  const analysisView = vscode.window.createTreeView(ANALYSIS_VIEW, { treeDataProvider: analyzer, showCollapseAll: true });
   const screenView = vscode.window.createTreeView(SCREEN_VIEW, { treeDataProvider: screens, showCollapseAll: true });
-  const actionView = vscode.window.createTreeView(ACTION_VIEW, { treeDataProvider: actions, showCollapseAll: true });
   const tableView = vscode.window.createTreeView(TABLE_VIEW, { treeDataProvider: tables, showCollapseAll: true });
-  analyzer.view = analysisView;
   screens.view = screenView;
-  actions.view = actionView;
   tables.view = tableView;
-  context.subscriptions.push(analysisView, screenView, actionView, tableView);
+  context.subscriptions.push(screenView, tableView);
 
   const refreshAll = async () => {
     await model.ensure(true);
     model.notifyFull();
   };
 
-  context.subscriptions.push(model.onDidChange((event) => {
+  context.subscriptions.push(model.onDidChange(() => {
     screens.refresh();
-    actions.refresh();
     tables.refresh();
-    const current = analyzer.xhtmlUri?.fsPath;
-    const samePage = event.kind === 'xhtml' && !!current && path.normalize(event.fsPath) === path.normalize(current);
-    if (event.kind === 'full' || event.kind === 'code' || samePage) void analyzer.reloadCurrent();
   }));
 
   const openNode = async (n: AnalysisNode) => {
@@ -670,38 +532,15 @@ export function activate(context: vscode.ExtensionContext): void {
     const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(n.location.file));
     const pos = new vscode.Position(n.location.line, 0);
     await vscode.window.showTextDocument(doc, { selection: new vscode.Range(pos, pos), preserveFocus: true, preview: true });
-    if (n.kind !== 'action') return;
-    let target = n;
-    if (!analyzer.hasRoot(n) && /\.xhtml$/i.test(n.location.file)) {
-      await analyzer.showXhtml(doc);
-      target = analyzer.actionAt(n.location.file, n.location.line) ?? n;
-    }
-    try {
-      await analysisView.reveal(target, { expand: 3, select: target === n, focus: false });
-    } catch {
-      /* このビューのノードではない */
-    }
   };
 
   const sqlOf = (n: { sql?: string; children?: { sql?: string }[]; stmt?: { sql?: string }; statement?: { sql?: string } } | undefined): string | undefined =>
     n?.sql || n?.stmt?.sql || n?.statement?.sql || n?.children?.find((c) => c.sql)?.sql;
 
-  const relatedOf = (screen: ScreenFile, action: ScreenFile['actions'][number]) =>
-    formatRelatedTables(model.index.resolveAction(action));
-
   context.subscriptions.push(
     vscode.commands.registerCommand('jakartaAnalyzer.open', openNode),
     vscode.commands.registerCommand('jakartaAnalyzer.refresh', () => refreshAll()),
-    vscode.commands.registerCommand('jakartaAnalyzer.analyzeCurrent', () => {
-      const doc = vscode.window.activeTextEditor?.document;
-      if (!isXhtml(doc)) {
-        vscode.window.showInformationMessage('xhtml ファイルを開いてから実行してください');
-        return;
-      }
-      return analyzer.showXhtml(doc);
-    }),
     vscode.commands.registerCommand('jakartaAnalyzer.showScreens', () => vscode.commands.executeCommand(`${SCREEN_VIEW}.focus`)),
-    vscode.commands.registerCommand('jakartaAnalyzer.showActions', () => vscode.commands.executeCommand(`${ACTION_VIEW}.focus`)),
     vscode.commands.registerCommand('jakartaAnalyzer.showTables', () => vscode.commands.executeCommand(`${TABLE_VIEW}.focus`)),
     vscode.commands.registerCommand('jakartaAnalyzer.openAt', async (file: string, line: number) => {
       if (!file) return;
@@ -750,10 +589,6 @@ export function activate(context: vscode.ExtensionContext): void {
       await model.ensure();
       await saveCsv('画面一覧.csv', screensToCsv(model.screens));
     }),
-    vscode.commands.registerCommand('jakartaAnalyzer.exportActions', async () => {
-      await model.ensure();
-      await saveCsv('アクション一覧.csv', actionsToCsv(model.screens, relatedOf));
-    }),
     vscode.commands.registerCommand('jakartaAnalyzer.showSql', async (n: { sql?: string; children?: { sql?: string }[] }) => {
       const sql = sqlOf(n);
       if (!sql) return;
@@ -787,9 +622,6 @@ export function activate(context: vscode.ExtensionContext): void {
       } else label = n.label;
       if (label) await vscode.env.clipboard.writeText(label);
     }),
-    vscode.window.onDidChangeActiveTextEditor((ed) => {
-      if (isXhtml(ed?.document)) analyzer.showXhtml(ed!.document);
-    }),
     vscode.workspace.onDidSaveTextDocument((doc) => model.onSaved(doc)),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (e.affectsConfiguration('jakartaAnalyzer')) void refreshAll();
@@ -802,9 +634,6 @@ export function activate(context: vscode.ExtensionContext): void {
     watcher.onDidCreate((u) => model.onCreated(u)),
     watcher.onDidDelete((u) => model.onDeleted(u)),
   );
-
-  const doc = vscode.window.activeTextEditor?.document;
-  if (isXhtml(doc)) void analyzer.showXhtml(doc);
 }
 
 export function deactivate(): void {

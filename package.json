@@ -1,8 +1,8 @@
 {
   "name": "jakarta-analyzer",
   "displayName": "Jakarta EE ソース解析",
-  "description": "xhtml の画面・アクションと、テーブルの参照/更新を逆引きする Jakarta EE ソース解析です",
-  "version": "0.3.0",
+  "description": "xhtml の画面一覧と、テーブルの参照/更新を逆引きする Jakarta EE ソース解析です",
+  "version": "0.4.0",
   "publisher": "local-dev",
   "license": "MIT",
   "repository": {
@@ -26,9 +26,7 @@
   "activationEvents": [
     "workspaceContains:**/*.xhtml",
     "onLanguage:xhtml",
-    "onView:jakartaAnalyzer.tree",
     "onView:jakartaAnalyzer.screens",
-    "onView:jakartaAnalyzer.actions",
     "onView:jakartaAnalyzer.tables"
   ],
   "main": "./out/extension.js",
@@ -51,14 +49,6 @@
         {
           "id": "jakartaAnalyzer.tables",
           "name": "テーブル一覧"
-        },
-        {
-          "id": "jakartaAnalyzer.actions",
-          "name": "アクション一覧"
-        },
-        {
-          "id": "jakartaAnalyzer.tree",
-          "name": "アクション解析"
         }
       ]
     },
@@ -70,14 +60,6 @@
       {
         "view": "jakartaAnalyzer.tables",
         "contents": "Mapper SQL に現れるテーブルです。展開すると操作 → 画面 → アクション → 呼び出し経路です。\n[テーブルを検索](command:jakartaAnalyzer.findTable)\n[テーブル×画面 CRUD表を CSV 保存](command:jakartaAnalyzer.exportTableMatrix)\n[インデックスを再作成](command:jakartaAnalyzer.refresh)"
-      },
-      {
-        "view": "jakartaAnalyzer.actions",
-        "contents": "全画面のアクションを一覧します。展開すると呼び出しチェーンです。\n[アクション一覧を CSV 保存](command:jakartaAnalyzer.exportActions)\n[インデックスを再作成](command:jakartaAnalyzer.refresh)"
-      },
-      {
-        "view": "jakartaAnalyzer.tree",
-        "contents": "xhtml ファイルを開くと、画面のアクション一覧が表示されます。\n[開いている xhtml を解析](command:jakartaAnalyzer.analyzeCurrent)\n[インデックスを再作成](command:jakartaAnalyzer.refresh)"
       }
     ],
     "commands": [
@@ -88,32 +70,14 @@
         "icon": "$(refresh)"
       },
       {
-        "command": "jakartaAnalyzer.analyzeCurrent",
-        "title": "開いている xhtml を解析",
-        "category": "ソース解析",
-        "icon": "$(play)"
-      },
-      {
         "command": "jakartaAnalyzer.showScreens",
         "title": "画面一覧を表示",
         "category": "ソース解析",
         "icon": "$(window)"
       },
       {
-        "command": "jakartaAnalyzer.showActions",
-        "title": "アクション一覧を表示",
-        "category": "ソース解析",
-        "icon": "$(list-flat)"
-      },
-      {
         "command": "jakartaAnalyzer.exportScreens",
         "title": "画面一覧を CSV 保存",
-        "category": "ソース解析",
-        "icon": "$(export)"
-      },
-      {
-        "command": "jakartaAnalyzer.exportActions",
-        "title": "アクション一覧を CSV 保存",
         "category": "ソース解析",
         "icon": "$(export)"
       },
@@ -170,18 +134,8 @@
     "menus": {
       "view/title": [
         {
-          "command": "jakartaAnalyzer.analyzeCurrent",
-          "when": "view == jakartaAnalyzer.tree",
-          "group": "navigation@1"
-        },
-        {
           "command": "jakartaAnalyzer.exportScreens",
           "when": "view == jakartaAnalyzer.screens",
-          "group": "navigation@1"
-        },
-        {
-          "command": "jakartaAnalyzer.exportActions",
-          "when": "view == jakartaAnalyzer.actions",
           "group": "navigation@1"
         },
         {
@@ -196,29 +150,29 @@
         },
         {
           "command": "jakartaAnalyzer.refresh",
-          "when": "view == jakartaAnalyzer.tree || view == jakartaAnalyzer.screens || view == jakartaAnalyzer.actions || view == jakartaAnalyzer.tables",
+          "when": "view == jakartaAnalyzer.screens || view == jakartaAnalyzer.tables",
           "group": "navigation@2"
         }
       ],
       "view/item/context": [
         {
           "command": "jakartaAnalyzer.showSql",
-          "when": "view =~ /^jakartaAnalyzer\\.(tree|screens|actions|tables)$/ && viewItem =~ /^(sql|statement)$/",
+          "when": "view =~ /^jakartaAnalyzer\\.(screens|tables)$/ && viewItem =~ /^(sql|statement)$/",
           "group": "inline"
         },
         {
           "command": "jakartaAnalyzer.showSql",
-          "when": "view =~ /^jakartaAnalyzer\\.(tree|screens|actions|tables)$/ && viewItem =~ /^(sql|statement)$/",
+          "when": "view =~ /^jakartaAnalyzer\\.(screens|tables)$/ && viewItem =~ /^(sql|statement)$/",
           "group": "1_sql@1"
         },
         {
           "command": "jakartaAnalyzer.copySql",
-          "when": "view =~ /^jakartaAnalyzer\\.(tree|screens|actions|tables)$/ && viewItem =~ /^(sql|statement)$/",
+          "when": "view =~ /^jakartaAnalyzer\\.(screens|tables)$/ && viewItem =~ /^(sql|statement)$/",
           "group": "1_sql@2"
         },
         {
           "command": "jakartaAnalyzer.copyLabel",
-          "when": "view =~ /^jakartaAnalyzer\\.(tree|screens|actions|tables)$/",
+          "when": "view =~ /^jakartaAnalyzer\\.(screens|tables)$/",
           "group": "9_copy"
         }
       ],
