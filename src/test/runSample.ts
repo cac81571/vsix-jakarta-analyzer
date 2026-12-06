@@ -17,7 +17,11 @@ import {
   parseXhtml,
   renderTree,
   ScreenFile,
+  buildTableIndex,
+  screenTables,
   screensToCsv,
+  tableLongCsv,
+  tableMatrixCsv,
   toScreenPath,
 } from '../analyzer';
 
@@ -111,7 +115,7 @@ console.log(`\n画面一覧: ${inventory.map((s) => `${s.screenPath}[${s.role}/$
 check(!!order && order.role === 'screen' && order.title === '注文一覧' && order.actions.length === 6, '画面: orderList は画面・タイトル「注文一覧」・アクション 6');
 check(!!customer && customer.role === 'screen' && customer.title === '顧客一覧' && customer.folder === 'customer', '画面: customerList は ui:define タイトルの画面');
 check(customer?.actions.map((a) => `${a.bean}.${a.method}`).join(',') === 'orderBean.search,orderBean.init', '画面: customerList のアクション');
-check(!!layout && layout.role === 'template' && layout.title === '画面' && layout.actions.length === 0, 'テンプレート: layout/template.xhtml を template 参照で印付け');
+check(!!layout && layout.role === 'template' && layout.title === '画面' && layout.actions.length === 1, 'テンプレート: layout/template.xhtml を template 参照で印付け (ヘルプアクションあり)');
 check(!!footer && footer.role === 'include' && footer.actions.length === 0, 'インクルード: ui:include された footer');
 const grouped = groupScreens(inventory);
 check(
@@ -123,7 +127,7 @@ const screensCsv = screensToCsv(inventory);
 check(screensCsv.charCodeAt(0) === 0xfeff, '画面 CSV は UTF-8 BOM');
 check(screensCsv.includes('画面パス,タイトル,種別,アクション数'), '画面 CSV ヘッダ');
 check(screensCsv.includes('customer/customerList.xhtml,顧客一覧,画面,2'), '画面 CSV に顧客一覧');
-check(screensCsv.includes('layout/template.xhtml,画面,テンプレート,0'), '画面 CSV にテンプレート');
+check(screensCsv.includes('layout/template.xhtml,画面,テンプレート,1'), '画面 CSV にテンプレート');
 check(screensCsv.includes('\r\n'), 'CSV は CRLF');
 const actionCsv = actionsToCsv(inventory, (screen: ScreenFile, action) => formatRelatedTables(index.resolveAction(action)));
 check(actionCsv.charCodeAt(0) === 0xfeff && actionCsv.includes('関連テーブル'), 'アクション CSV ヘッダと BOM');
@@ -137,6 +141,44 @@ const headed = parseFaceletInfo('<h:head><h:outputText value="出力タイトル
 check(headed.title === '出力タイトル', 'タイトル: head 内の h:outputText');
 const ignored = parseFaceletInfo('<!-- <title>無視</title> --><h:head><title>本文</title></h:head>');
 check(ignored.title === '本文', 'タイトル: コメント内は無視');
+
+// ---------------------------------------------------------------- テーブル逆引き
+const tableIndex = buildTableIndex(index, inventory);
+const cell = (table: string, screenPath: string) => {
+  const row = tableMatrixCsv(tableIndex, inventory).split('\r\n').find((line) => line.startsWith(table + ','));
+  const header = tableMatrixCsv(tableIndex, inventory).split('\r\n')[0].replace(/^\uFEFF/, '').split(',');
+  const col = header.indexOf(screenPath);
+  return row && col >= 0 ? row.split(',')[col] : '';
+};
+const matrix = tableMatrixCsv(tableIndex, inventory);
+check(matrix.charCodeAt(0) === 0xfeff && matrix.includes('\r\n'), 'CRUD マトリクスは UTF-8 BOM + CRLF');
+check(matrix.includes('customer/customerList.xhtml') && matrix.includes('order/orderList.xhtml'), 'CRUD 列は画面パス');
+check(!matrix.split('\r\n')[0].includes('layout/template.xhtml'), 'CRUD 列にテンプレートは含めない');
+check(cell('sales.orders', 'order/orderList.xhtml') === 'CRU', `orderList × sales.orders = ${cell('sales.orders', 'order/orderList.xhtml')}`);
+check(cell('sales.order_details', 'order/orderList.xhtml') === 'D', `orderList × order_details = ${cell('sales.order_details', 'order/orderList.xhtml')}`);
+check(cell('inv.inventory', 'order/orderList.xhtml') === 'RU', `orderList × inv.inventory = ${cell('inv.inventory', 'order/orderList.xhtml')}`);
+check(cell('sales.orders', 'customer/customerList.xhtml').includes('R') && cell('sales.orders', 'customer/customerList.xhtml').includes('C'), `customerList × sales.orders (テンプレート経由の登録を含む) = ${cell('sales.orders', 'customer/customerList.xhtml')}`);
+check(cell('inv.inventory', 'customer/customerList.xhtml') === 'RU', `customerList × inv.inventory はテンプレートのヘルプ経由 = ${cell('inv.inventory', 'customer/customerList.xhtml')}`);
+check(cell('batch.job_log', 'order/orderList.xhtml') === '' && cell('batch.job_log', 'customer/customerList.xhtml') === '', 'batch.job_log はどの画面のセルにも出ない');
+const job = tableIndex.tables.find((t) => t.name === 'batch.job_log');
+check(!!job && job.unused.some((u) => u.id === 'purgeJobLog') && job.ops.length === 0, `未使用: purgeJobLog (${job?.description})`);
+const inventoryTable = tableIndex.tables.find((t) => t.name === 'inv.inventory');
+check(inventoryTable?.unused.length === 0, `inv.inventory は画面から到達するので未使用にしない (${inventoryTable?.unused.map((u) => u.id).join(',')})`);
+const orders = tableIndex.tables.find((t) => t.name === 'sales.orders');
+const selectOrders = orders?.ops.find((g) => g.op === 'SELECT');
+check((selectOrders ? selectOrders.screens.filter((s) => s.screen.role === 'screen').length : 0) === 2, 'sales.orders の参照は 2 画面');
+check(orders?.description.includes('参照 2画面') === true, `テーブル説明: ${orders?.description}`);
+const orderTables = order ? screenTables(tableIndex, order) : [];
+check(orderTables.some((r) => r.name === 'sales.orders' && r.crud === 'CRU'), `orderList 使用テーブル sales.orders=${orderTables.find((r) => r.name === 'sales.orders')?.crud}`);
+const customerTables = customer ? screenTables(tableIndex, customer) : [];
+check(customerTables.some((r) => r.name === 'inv.inventory' && r.crud === 'RU'), 'customerList 使用テーブルはテンプレートのアクションを含む');
+check(layout ? screenTables(tableIndex, layout).some((r) => r.name === 'sales.orders' && r.crud.includes('C')) : false, 'テンプレート自身の使用テーブルは自分のアクションのみ');
+const longCsv = tableLongCsv(tableIndex);
+check(longCsv.startsWith('\uFEFFテーブル,操作,画面パス,アクションEL,Bean.メソッド,ステートメントID\r\n'), '明細 CSV ヘッダ');
+check(longCsv.includes('batch.job_log,削除,,,,purgeJobLog'), `明細に未使用行: ${longCsv.split('\r\n').find((l) => l.startsWith('batch.job_log'))}`);
+check(longCsv.includes('customer/customerList.xhtml,#{orderBean.register},orderBean.register'), '明細にテンプレート経由の登録');
+const registerHit = orders?.ops.find((g) => g.op === 'INSERT')?.screens.find((s) => s.screen.screenPath === 'order/orderList.xhtml')?.actions.find((a) => a.action.method === 'register');
+check(!!registerHit && registerHit.statements.some((s) => s.id === 'insertOrder' && s.path.includes('OrderBean.register') && s.path.includes('insertOrder')), `経路: ${registerHit?.statements.map((s) => s.path).join(' | ')}`);
 
 console.log(failed ? `\n${failed} 件失敗` : '\nすべて成功');
 process.exit(failed ? 1 : 0);

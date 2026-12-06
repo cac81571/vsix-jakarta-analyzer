@@ -4,7 +4,7 @@
  */
 import { annotationValue, hasAnnotation, isKeyword, JavaClass, JavaMethod, parseJava } from './javaParser';
 import { looksLikeMapper, MapperFile, MapperStatement, oneLine, parseMapperXml, renderSql, SqlFragment } from './mapperParser';
-import { extractTables, OP_LABEL, TableOp } from './sqlTables';
+import { extractTables, OP_LABEL, TableOp, TableRef } from './sqlTables';
 import { decapitalize } from './text';
 import { XhtmlAction } from './xhtmlParser';
 
@@ -31,6 +31,18 @@ export interface AnalysisNode {
   /** テーブルノード用: 操作種別 */
   tableOp?: TableOp;
   parent?: AnalysisNode;
+}
+
+export interface IndexedStatement {
+  /** file:line:id */
+  key: string;
+  id: string;
+  type: string;
+  namespace: string;
+  file: string;
+  line: number;
+  sql: string;
+  tables: TableRef[];
 }
 
 export interface AnalysisOptions {
@@ -256,6 +268,52 @@ export class AnalysisIndex {
     if (c.fields.some((f) => /SqlSession/.test(f.type))) return 'dao';
     if (hasAnnotation(c.annotations, 'Named', 'ManagedBean')) return 'bean';
     return 'service';
+  }
+
+  /**
+   * Mapper XML とアノテーション SQL の全ステートメント。
+   * 画面から辿れないバッチ用 SQL もここには含まれる。
+   * key は `file:line:id`。XML とアノテーションが同じ id のときは XML を採用する。
+   */
+  listIndexedStatements(): IndexedStatement[] {
+    this.ensure();
+    const out: IndexedStatement[] = [];
+    const seen = new Set<string>();
+    for (const mf of this.mapperByFile.values()) {
+      for (const st of mf.statements) {
+        const sql = this.renderStatementSql(st);
+        seen.add(`${mf.namespace}#${st.id}`);
+        out.push({
+          key: `${st.file}:${st.line}:${st.id}`,
+          id: st.id,
+          type: st.type,
+          namespace: mf.namespace,
+          file: st.file,
+          line: st.line,
+          sql,
+          tables: extractTables(sql, this.options.stripSchema),
+        });
+      }
+    }
+    for (const cls of this.byFqn.values()) {
+      for (const method of cls.methods) {
+        const ann = hasAnnotation(method.annotations, 'Select', 'Insert', 'Update', 'Delete');
+        if (!ann) continue;
+        if (seen.has(`${cls.fqn}#${method.name}`)) continue;
+        const sql = annotationValue(ann) ?? '';
+        out.push({
+          key: `${cls.file}:${method.line}:${method.name}`,
+          id: method.name,
+          type: ann.name.toLowerCase(),
+          namespace: cls.fqn,
+          file: cls.file,
+          line: method.line,
+          sql,
+          tables: extractTables(sql, this.options.stripSchema),
+        });
+      }
+    }
+    return out;
   }
 
   // ---------------------------------------------------------------- ツリー構築

@@ -37,6 +37,8 @@ export interface ScreenFile {
   title?: string;
   role: ScreenRole;
   actions: XhtmlAction[];
+  /** このファイルが直接参照するテンプレート / ui:include の絶対パス */
+  uses: string[];
 }
 
 export interface ScreenFolder {
@@ -173,15 +175,17 @@ export function buildScreenInventory(entries: { file: string; text: string; scre
   }
   const templates = new Set<string>();
   const includes = new Set<string>();
+  const usesByFile = new Map<string, string[]>();
   for (const p of parsed) {
-    for (const ref of p.info.templates) {
+    const uses: string[] = [];
+    for (const ref of [...p.info.templates, ...p.info.includes]) {
       const hit = resolveRef(p.file, ref, byScreenPath);
-      if (hit) templates.add(hit);
+      if (!hit || uses.includes(hit)) continue;
+      uses.push(hit);
+      if (p.info.templates.includes(ref)) templates.add(hit);
+      else includes.add(hit);
     }
-    for (const ref of p.info.includes) {
-      const hit = resolveRef(p.file, ref, byScreenPath);
-      if (hit) includes.add(hit);
-    }
+    usesByFile.set(p.file, uses);
   }
   const screens: ScreenFile[] = parsed.map((p) => {
     let role: ScreenRole = 'screen';
@@ -195,6 +199,7 @@ export function buildScreenInventory(entries: { file: string; text: string; scre
       title: p.title,
       role,
       actions: p.actions,
+      uses: usesByFile.get(p.file) ?? [],
     };
   });
   screens.sort((a, b) => a.screenPath.localeCompare(b.screenPath, 'ja') || a.file.localeCompare(b.file));
